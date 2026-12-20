@@ -1,8 +1,9 @@
-from .memoize import Memoize
-from . import stdops
-
-#Needed for travis
 import random
+import string
+
+from . import stdops
+from .memoize import Memoize
+
 
 def collect(exp, fn):
     rv = set()
@@ -37,7 +38,11 @@ def replace(expr, d, repeat=True):
             return expr
 
 
-class _Symbolic(object):
+class _Symbolic:
+    name: str
+    args: tuple
+    kargs: dict
+
     def match(self, other, valuestore=None):
         '''
     matches against a pattern, use wilds() to generate wilds
@@ -53,8 +58,8 @@ class _Symbolic(object):
         from . import match
         return match.match(self, other, valuestore)
 
-    def __new__(typ):
-        return object.__new__(typ)
+    def __new__(cls):
+        return object.__new__(cls)
 
     def __hash__(self):
         return hash(self.name)
@@ -72,6 +77,9 @@ class _Symbolic(object):
 
             return self.walk(_)
 
+        if not fns:
+            raise ValueError('walk() requires at least one function')
+
         exp = self
         fn = fns[0]
         if len(exp) == 1:
@@ -82,8 +90,7 @@ class _Symbolic(object):
                 exp = fn(exp)
 
         else:
-            args = list([x.walk(fn) for x in exp.args])
-            oldexp = self
+            args = [x.walk(fn) for x in exp.args]
             exp = fn(fn(exp[0])(*args))
 
         return exp
@@ -95,17 +102,17 @@ class _Symbolic(object):
         }
 
     def __contains__(self, exp):
-        rv = {}
-        rv['val'] = False
+        found = False
 
         def _(_exp):
+            nonlocal found
             if _exp.match(exp):
-                rv['val'] = True
+                found = True
             return _exp
 
         self.walk(_)
 
-        return rv['val']
+        return found
 
     def substitute(self, subs):
         '''
@@ -122,9 +129,7 @@ class _Symbolic(object):
 
         def _compiled_func(*args):
             assert len(args) == len(arguments)
-            argdic = {}
-            for i in range(len(args)):
-                argdic[arguments[i]] = args[i]
+            argdic = dict(zip(arguments, args))
             rv = self.substitute(argdic).simplify()
             return desymbolic(rv)
 
@@ -141,10 +146,13 @@ class _Symbolic(object):
         if num == 0:
             return self
 
-        raise BaseException("Invalid index")
+        raise IndexError("Invalid index")
 
     def __len__(self):
         return 1
+
+    def __call__(self, *args):
+        return Fn(self, *args)
 
     # comparison operations notice we don't override __eq__
     def __gt__(self, obj):
@@ -226,13 +234,15 @@ class _Symbolic(object):
 
 class _KnownValue(_Symbolic):
     def value(self):
-        raise BaseException('not implemented')
+        raise NotImplementedError('not implemented')
 
 
 class Boolean(_KnownValue):
+    boolean: bool
+
     @Memoize
-    def __new__(typ, b):
-        self = _KnownValue.__new__(typ)
+    def __new__(cls, b):
+        self = _KnownValue.__new__(cls)
         self.name = str(b)
         self.boolean = b
         return self
@@ -257,11 +267,12 @@ class Boolean(_KnownValue):
 
 class Number(_KnownValue):
     FFORMAT = str
+    n: float
 
     @Memoize
-    def __new__(typ, n):
+    def __new__(cls, n):
         n = float(n)
-        self = _KnownValue.__new__(typ)
+        self = _KnownValue.__new__(cls)
         self.name = str(n)
         self.n = n
         return self
@@ -286,7 +297,7 @@ class Number(_KnownValue):
 
     def __ne__(self, other):
         if isinstance(other, _Symbolic):
-            return super(Number, self).__ne__(other)
+            return super().__ne__(other)
         else:
             return self.n != other
 
@@ -297,7 +308,7 @@ class Number(_KnownValue):
         return str(self)
 
 
-class WildResults(object):
+class WildResults:
     def __init__(self):
         self._hash = {}
 
@@ -305,7 +316,7 @@ class WildResults(object):
         self._hash.clear()
 
     def __setitem__(self, idx, val):
-        self._hash.__setitem__(idx, val)
+        self._hash[idx] = val
 
     def __contains__(self, idx):
         return idx in self._hash
@@ -317,7 +328,7 @@ class WildResults(object):
         return self[idx]
 
     def __iter__(self):
-        return self._hash.__iter__()
+        return iter(self._hash)
 
     def __str__(self):
         return str(self._hash)
@@ -335,8 +346,8 @@ class Wild(_Symbolic):
   '''
 
     @Memoize
-    def __new__(typ, name, **kargs):
-        self = _Symbolic.__new__(typ)
+    def __new__(cls, name, **kargs):
+        self = _Symbolic.__new__(cls)
         self.name = name
         self.kargs = kargs
         return self
@@ -364,10 +375,13 @@ class Symbol(_Symbolic):
   symbols with the same name and kargs will be equal
   (and in fact are guaranteed to be the same instance)
   '''
+    is_integer: bool
+    is_bitvector: int
+    is_bool: bool
 
     @Memoize
-    def __new__(typ, name, **kargs):
-        self = Wild.__new__(typ, name)
+    def __new__(cls, name, **kargs):
+        self = Wild.__new__(cls, name)
         self.name = name
         self.kargs = kargs
         self.is_integer = False  # set to true to force domain to integers
@@ -396,8 +410,8 @@ class Symbol(_Symbolic):
 def cmp_to_key(mycmp):
     'Convert a cmp= function into a key= function'
 
-    class K(object):
-        def __init__(self, obj, *args):
+    class K:
+        def __init__(self, obj):
             self.obj = obj
 
         def __lt__(self, other):
@@ -422,8 +436,12 @@ def cmp_to_key(mycmp):
 
 
 class Fn(_Symbolic):
+    fn: _Symbolic
+    orig_kargs: dict
+    orig_args: tuple
+
     @Memoize
-    def __new__(typ, fn, *args):
+    def __new__(cls, fn, *args):
         '''
     arguments: Function, *arguments, **kargs
     valid keyword args:
@@ -431,21 +449,18 @@ class Fn(_Symbolic):
     '''
 
         if None in args:
-            raise BaseException('NONE IN ARGS %s %s' % (fn, args))
+            raise ValueError(f'NONE IN ARGS {fn} {args}')
 
         if not isinstance(fn, _Symbolic):
             fn = symbolic(fn)
-            return Fn.__new__(typ, fn, *args)
+            return Fn.__new__(cls, fn, *args)
 
-        for i in args:
-            if not isinstance(i, _Symbolic):
-                args = list(map(symbolic, args))
-                return Fn.__new__(typ, fn, *args)
+        if not all(isinstance(arg, _Symbolic) for arg in args):
+            args = tuple(map(symbolic, args))
+            return Fn.__new__(cls, fn, *args)
 
-        self = _Symbolic.__new__(typ)
-        kargs = fn.kargs
+        self = _Symbolic.__new__(cls)
         self.kargs = fn.kargs
-
         self.name = fn.name
         self.fn = fn
         self.args = args
@@ -461,9 +476,9 @@ class Fn(_Symbolic):
             'name': self.name,
             'fn': self.fn._dump(),
             'kargs': self.kargs,
-            'args': list([x._dump() for x in self.args]),
+            'args': [x._dump() for x in self.args],
             'orig kargs': self.orig_kargs,
-            'orig args': list([x._dump() for x in self.orig_args])
+            'orig args': [x._dump() for x in self.orig_args]
         }
 
     def __call__(self, *args):
@@ -473,13 +488,10 @@ class Fn(_Symbolic):
         return self.__contains__(x)
 
     def is_Symbols(self):
-        if isinstance(self, _Symbolic):
-            return True
-        else:
-            return False
+        return isinstance(self, _Symbolic)
 
     def substitute(self, subs):
-        args = list([x.substitute(subs) for x in self.args])
+        args = [x.substitute(subs) for x in self.args]
         newfn = self.fn.substitute(subs)
         self = Fn(newfn, *args)
 
@@ -512,22 +524,23 @@ class Fn(_Symbolic):
         args = list(self.args)
 
         def _(a, b):
-            if (isinstance(a, Fn) and a.fn == self.fn) and not (isinstance(b, Fn) and b.fn == self.fn):
+            a_is_same = isinstance(a, Fn) and a.fn == self.fn
+            b_is_same = isinstance(b, Fn) and b.fn == self.fn
+            if a_is_same and not b_is_same:
                 return -1
 
-            if (isinstance(b, Fn) and b.fn == self.fn) and not (isinstance(a, Fn) and a.fn == self.fn):
+            if b_is_same and not a_is_same:
                 return 1
 
             return simplify._order(a, b)
 
         args.sort(key=cmp_to_key(_))
 
-        for i in args:
-            if isinstance(i, Fn) and i.fn == self.fn:
-                for j in i._get_assoc_arguments():
-                    rv.append(j)
+        for arg in args:
+            if isinstance(arg, Fn) and arg.fn == self.fn:
+                rv.extend(arg._get_assoc_arguments())
             else:
-                rv.append(i)
+                rv.append(arg)
 
         return rv
 
@@ -589,9 +602,9 @@ class Fn(_Symbolic):
 
     def __str__(self):
         if isinstance(self.fn, Symbol) and not self.name[0].isalpha() and len(self.args) == 2:
-            return '(%s %s %s)' % (self.args[0], self.name, self.args[1])
+            return f'({self.args[0]} {self.name} {self.args[1]})'
 
-        return '%s(%s)' % (self.fn, ','.join(map(str, self.args)))
+        return f"{self.fn}({','.join(map(str, self.args))})"
 
     def __repr__(self):
         return str(self)
@@ -603,18 +616,14 @@ def symbols(symstr=None, **kargs):
   returns a tuple of symbols
   '''
     if symstr is None:
-        syms = [''.join(random.choice(string.ascii_lowercase) for x in range(12))]
+        syms = [''.join(random.choice(string.ascii_lowercase) for _ in range(12))]
     else:
         syms = symstr.split(' ')
 
     if len(syms) == 1:
         return Symbol(syms[0], **kargs)
 
-    rv = []
-    for i in syms:
-        rv.append(Symbol(i, **kargs))
-
-    return tuple(rv)
+    return tuple(Symbol(sym, **kargs) for sym in syms)
 
 
 def wilds(symstr, **kargs):
@@ -625,16 +634,12 @@ def wilds(symstr, **kargs):
     if len(syms) == 1:
         return Wild(syms[0], **kargs)
 
-    rv = []
-    for i in syms:
-        rv.append(Wild(i, **kargs))
-
-    return tuple(rv)
+    return tuple(Wild(sym, **kargs) for sym in syms)
 
 
 def wild(name=None, **kargs):
     if name is None:
-        name = ''.join(random.choice(['a', 'b', 'c', 'd', 'e']) for x in range(12))
+        name = ''.join(random.choice('abcde') for _ in range(12))
     return Wild(name, **kargs)
 
 
@@ -642,17 +647,16 @@ def symbolic(obj, **kargs):
     '''
   makes the symbolic version of an object
   '''
-    if type(obj) in [type(0), type(0.0), type(0)]:
-        return Number(obj, **kargs)
-    elif type(obj) == type('str'):
-        return Symbol(obj, **kargs)
-    elif type(obj) == type(True):
+    if isinstance(obj, bool):
         return Boolean(obj, **kargs)
-    elif isinstance(obj, _Symbolic):
+    if isinstance(obj, (int, float)):
+        return Number(obj, **kargs)
+    if isinstance(obj, str):
+        return Symbol(obj, **kargs)
+    if isinstance(obj, _Symbolic):
         return obj
-    else:
-        msg = "Unknown type (%s) %s passed to symbolic" % (type(obj), obj)
-        raise BaseException(msg)
+    msg = f"Unknown type ({type(obj)}) {obj} passed to symbolic"
+    raise TypeError(msg)
 
 
 def desymbolic(s):
@@ -660,11 +664,11 @@ def desymbolic(s):
   returns a numeric version of s
   '''
 
-    if type(s) in (int, int, float):
+    if isinstance(s, (int, float)):
         return s
 
     s = s.simplify()
     if not isinstance(s, Number):
-        raise BaseException("Only numbers can be passed to desymbolic")
+        raise TypeError('Only numbers can be passed to desymbolic')
 
     return s.value()

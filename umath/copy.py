@@ -9,10 +9,10 @@ class Error(Exception):
     pass
 error = Error   # backward compatibility
 
-try:
-    from org.python.core import PyStringMap
-except ImportError:
-    PyStringMap = None
+# try:
+#     from org.python.core import PyStringMap
+# except ImportError:
+#     PyStringMap = None
 
 __all__ = ["Error", "copy", "deepcopy"]
 

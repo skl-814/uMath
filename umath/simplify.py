@@ -1,37 +1,44 @@
-from . import stdops as stdops
+from . import stdops
 from . import core
-from . import copy
 from . import operator
 from . import factor
 
-from .core import wild
 
 def reduce(func, iterable, initial=None, reverse=False):
-    x=initial
+    x = initial
     if reverse:
-        iterable=reversed(iterable)
+        iterable = reversed(iterable)
     for e in iterable:
-        x=func(x,e) if x is not None else e
+        x = func(x, e) if x is not None else e
     return x
 
-#TODO: Change cmp into key friendly order
+
+# TODO: Change cmp into key friendly order
 def cmp_to_key(mycmp):
     'Convert a cmp= function into a key= function'
-    class K(object):
-        def __init__(self, obj, *args):
+
+    class K:
+        def __init__(self, obj):
             self.obj = obj
+
         def __lt__(self, other):
             return mycmp(self.obj, other.obj) < 0
+
         def __gt__(self, other):
             return mycmp(self.obj, other.obj) > 0
+
         def __eq__(self, other):
             return mycmp(self.obj, other.obj) == 0
+
         def __le__(self, other):
-            return mycmp(self.obj, other.obj) <= 0  
+            return mycmp(self.obj, other.obj) <= 0
+
         def __ge__(self, other):
             return mycmp(self.obj, other.obj) >= 0
+
         def __ne__(self, other):
             return mycmp(self.obj, other.obj) != 0
+
     return K
 
 def _order(a,b):
@@ -60,42 +67,44 @@ def _assoc_reorder(exp):
     return exp
 
   # canonicalize the arguments first
-  args = list([_assoc_reorder(x) for x in exp.args])
-  if tuple(args) != tuple(exp.args):
+  args = [_assoc_reorder(x) for x in exp.args]
+  if tuple(args) != exp.args:
     exp = core.Fn(exp.fn, *args)
 
   # if it's associative and one of the arguments is another instance of the
   # same function, canonicalize the order
-  if len(exp.args) == 2 and 'associative' in exp.kargs and exp.kargs['associative']:
+  if len(exp.args) == 2 and exp.kargs.get('associative'):
     args = exp._get_assoc_arguments()
     oldargs = tuple(args)
     args.sort(key=cmp_to_key(_order))
     if tuple(args) != oldargs:
-      kargs = copy.copy(exp.kargs)
-      exp = reduce(lambda a, b: exp.fn(a,b), args)
+      fn = exp.fn
+      exp = reduce(lambda a, b: fn(a, b), args)
 
   return exp
 
+
 def _remove_subtractions(exp):
-  a,b = core.wilds('a b')
+  a, b = core.wilds('a b')
   vals = {}
-  if exp.match(stdops.Sub(a,b), vals):
+  if exp.match(stdops.Sub(a, b), vals):
     return vals['a'] + (-vals['b'])
-  else:
-    return exp
+  return exp
+
 
 def _strip_identities_pass(exp):
-  a,b,c = core.wilds('a b c')
+  a, b, c = core.wilds('a b c')
   vals = {}
 
   if exp.match(a(b, c)):
     kargs = exp[0].kargs
-    lidentity = kargs['lidentity'] if 'lidentity' in kargs else kargs['identity'] if 'identity' in kargs else None
-    ridentity = kargs['ridentity'] if 'ridentity' in kargs else kargs['identity'] if 'identity' in kargs else None
-    
-    if lidentity != None and exp.match(a(lidentity, b), vals):
+    identity = kargs.get('identity')
+    lidentity = kargs.get('lidentity', identity)
+    ridentity = kargs.get('ridentity', identity)
+
+    if lidentity is not None and exp.match(a(lidentity, b), vals):
       return vals['b'].walk(_strip_identities)
-    elif ridentity != None and exp.match(a(b, ridentity), vals):
+    elif ridentity is not None and exp.match(a(b, ridentity), vals):
       return vals['b'].walk(_strip_identities)
 
   return exp
@@ -109,15 +118,17 @@ def _strip_identities(exp):
   return rv
 
 def _zero_terms(exp):
-  if hasattr(exp[0],'kargs') and 'zero' in exp[0].kargs:
+  if hasattr(exp[0], 'kargs') and 'zero' in exp[0].kargs:
+    zero = exp[0].kargs['zero']
     for i in range(1, len(exp)):
-      if exp[1] == exp[0].kargs['zero'] or exp[2] == exp[0].kargs['zero']:
-        return exp[0].kargs['zero']
+      if exp[i] == zero:
+        return zero
   return exp
+
 
 def _distribute(op1, op2):
   def _(exp):
-    a,b,c = core.wilds('a b c')
+    a, b, c = core.wilds('a b c')
     vals = {}
 
     if exp.match(op1(op2(a, b), c), vals):
@@ -213,7 +224,7 @@ def _get_factors(exp):
   return rv
 
 def _fold_additions(exp):
-  a,b,c = core.wilds('a b c')
+  a, b = core.wilds('a b')
   vals = {}
 
   if exp.match(a + a, vals):
@@ -221,7 +232,7 @@ def _fold_additions(exp):
 
   elif exp.match(a + (a * b), vals) or exp.match(a + (b * a), vals):
     return (vals['b'] + 1) * vals['a']
-    
+
   elif exp.match(b + (a * b), vals) or exp.match(b + (b * a), vals):
     return (vals['a'] + 1) * vals['b']
 
@@ -229,9 +240,9 @@ def _fold_additions(exp):
     return exp
 
 def _convert_to_pow(exp):
-  a,b,c = core.wilds('a b c')
+  a, b, c = core.wilds('a b c')
 
-  if not exp.match(a(b,c)):
+  if not exp.match(a(b, c)):
     return exp
 
   fs = _get_factors(exp)
@@ -247,7 +258,7 @@ def _args(exp):
   return list([exp[x] for x in range(1, len(exp))])
 
 def _simplify_bitops(exp):
-  a,b = core.wilds('a b')
+  a, b = core.wilds('a b')
   vals = core.WildResults()
 
   if exp.match(a ^ a):
@@ -260,26 +271,10 @@ def _simplify_bitops(exp):
     return vals.a
   else:
     return exp
-   
-def _simplify_bitops(exp):
-  a,b = core.wilds('a b')
-  vals = core.WildResults()
 
-  if exp.match(a ^ a):
-    return core.symbolic(0)
-  elif exp.match(a | a, vals):
-    return vals.a
-  elif exp.match(a & a, vals):
-    return vals.a
-  elif exp.match((a << b) >> b, vals) or exp.match((a >> b) << b, vals):
-    return vals.a
-  else:
-    return exp
-    
 def _commutative_reorder(exp):
-  oexp = exp
   if len(exp) > 1 and 'commutative' in exp[0].kargs:
-    args = list([x.walk(_commutative_reorder) for x in _args(exp)])
+    args = [x.walk(_commutative_reorder) for x in _args(exp)]
     args.sort(key=cmp_to_key(_order))
     exp = exp[0](*args)
   return exp
@@ -288,45 +283,45 @@ def _commutative_reorder(exp):
     
     
 def _simplify_pass(exp):
-  exp = exp.walk(\
-    _commutative_reorder, \
-    _strip_identities, \
-    _simplify_mul_div, \
-    _strip_identities, \
-    _simplify_known_values, \
-    _strip_identities, \
-    _convert_to_pow, \
-    _strip_identities, \
-    _remove_subtractions, \
-    _strip_identities, \
-    _distribute(stdops.BitAnd, stdops.BitOr), \
-    _strip_identities, \
-    _distribute(stdops.Mul, stdops.Add), \
-    _strip_identities, \
-    _fold_additions, \
-    _strip_identities, \
-    _zero_terms, \
-    _strip_identities, \
-    _commutative_reorder, \
-    _strip_identities, \
-    _distribute(stdops.BitAnd, stdops.BitOr), \
-    _strip_identities, \
-    _distribute(stdops.Mul, stdops.Add), \
-    _strip_identities, \
-    _assoc_reorder, \
-    _strip_identities, \
-    _simplify_bitops, \
-    _strip_identities, \
-    _simplify_mul_div, \
-    _strip_identities \
-    )
+  exp = exp.walk(
+    _commutative_reorder,
+    _strip_identities,
+    _simplify_mul_div,
+    _strip_identities,
+    _simplify_known_values,
+    _strip_identities,
+    _convert_to_pow,
+    _strip_identities,
+    _remove_subtractions,
+    _strip_identities,
+    _distribute(stdops.BitAnd, stdops.BitOr),
+    _strip_identities,
+    _distribute(stdops.Mul, stdops.Add),
+    _strip_identities,
+    _fold_additions,
+    _strip_identities,
+    _zero_terms,
+    _strip_identities,
+    _commutative_reorder,
+    _strip_identities,
+    _distribute(stdops.BitAnd, stdops.BitOr),
+    _strip_identities,
+    _distribute(stdops.Mul, stdops.Add),
+    _strip_identities,
+    _assoc_reorder,
+    _strip_identities,
+    _simplify_bitops,
+    _strip_identities,
+    _simplify_mul_div,
+    _strip_identities,
+  )
 
   return exp.walk(_strip_identities)
 
 def simplify(exp):
   '''
   attempts to simplify an expression
-  is knowledgeable of the operations defined in symath.stdops
+  is knowledgeable of the operations defined in umath.stdops
   '''
   sexp = _simplify_pass(exp)
   while sexp != exp:

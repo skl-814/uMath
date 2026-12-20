@@ -1,4 +1,4 @@
-#from pprint import PrettyPrinter
+from pprint import PrettyPrinter
 
 class SimpleStruct(object):
 

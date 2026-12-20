@@ -1,5 +1,5 @@
 import umath.core
-#import pprint
+import pprint
 
 DEBUG = False
 
@@ -25,7 +25,7 @@ def has_wilds(exp):
   rv['val'] = False
 
   def _(exp):
-    if isinstance(exp, symath.core.Wild):
+    if isinstance(exp, umath.core.Wild):
       rv['val'] = True
     return exp
 
